@@ -29,6 +29,14 @@ $settings->add(new admin_setting_configtext('assignsubmission_estream/url',
 new lang_string('settingsurl', 'assignsubmission_estream'),
 new lang_string('settingsurl_help', 'assignsubmission_estream'), PARAM_URL));;
 
+$settings->add(new admin_setting_configcheckbox('assignsubmission_estream/verifyssl',
+new lang_string('settingsverifyssl', 'assignsubmission_estream'),
+new lang_string('settingsverifyssl_help', 'assignsubmission_estream'), 1));
+
+$settings->add(new admin_setting_configtext('assignsubmission_estream/cacertfile',
+new lang_string('settingscacertfile', 'assignsubmission_estream'),
+new lang_string('settingscacertfile_help', 'assignsubmission_estream'), '', PARAM_PATH));
+
 $settings->add(new admin_setting_configcheckbox('assignsubmission_estream/usemail',
 new lang_string('settingsusemail', 'assignsubmission_estream'),
 new lang_string('settingsusemail_help', 'assignsubmission_estream'), PARAM_BOOL));;

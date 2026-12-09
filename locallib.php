@@ -279,8 +279,22 @@ function atto_planetestream_getauthticket($url, $checksum, $delta, $userip, &$pa
         curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);
         curl_setopt($curl, CURLOPT_MAXREDIRS, 4);
         curl_setopt($curl, CURLOPT_FORBID_REUSE, true);
-        curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, false);
+        // An unset config key reads as false, which is indistinguishable from the
+        // administrator switching verification off, so treat "unset" as verified.
+        $verifyssl = get_config('assignsubmission_estream', 'verifyssl');
+        $verifyssl = ($verifyssl === false) ? true : (bool)$verifyssl;
+        $cacertfile = trim((string)get_config('assignsubmission_estream', 'cacertfile'));
+        curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, $verifyssl);
+        curl_setopt($curl, CURLOPT_SSL_VERIFYHOST, $verifyssl ? 2 : 0);
+        if ($verifyssl && $cacertfile !== '') {
+            curl_setopt($curl, CURLOPT_CAINFO, $cacertfile);
+        }
         $response = curl_exec($curl);
+        if ($response === false) {
+            debugging('assignsubmission_estream: the eStream auth ticket request failed: ' .
+                curl_error($curl), DEBUG_NORMAL);
+            return $return;
+        }
         if (strpos($response, '{"ticket":') === 0) {
             $jobj = json_decode($response);
             $return = $jobj->ticket;
@@ -333,8 +347,20 @@ public function remove(stdClass $submission) {
             curl_setopt($curl, CURLOPT_CONNECTTIMEOUT, 60);
             curl_setopt($curl, CURLOPT_TIMEOUT, 60);
             curl_setopt($curl, CURLOPT_RETURNTRANSFER, true);
-            curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, false);
+            // An unset config key reads as false, which is indistinguishable from the
+            // administrator switching verification off, so treat "unset" as verified.
+            $verifyssl = get_config('assignsubmission_estream', 'verifyssl');
+            $verifyssl = ($verifyssl === false) ? true : (bool)$verifyssl;
+            $cacertfile = trim((string)get_config('assignsubmission_estream', 'cacertfile'));
+            curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, $verifyssl);
+            curl_setopt($curl, CURLOPT_SSL_VERIFYHOST, $verifyssl ? 2 : 0);
+            if ($verifyssl && $cacertfile !== '') {
+                curl_setopt($curl, CURLOPT_CAINFO, $cacertfile);
+            }
             $content = curl_exec($curl);
+            if ($content === false) {
+                $this->log('eStream delete_instance request failed: ' . curl_error($curl));
+            }
         } catch (Exception $e) {
             // Non-fatal exception!
         }
@@ -362,18 +388,21 @@ public function remove(stdClass $submission) {
         global $CFG, $USER, $PAGE, $COURSE;
         $cdid = "";
         $embedcode = "";
-        $url = $CFG->httpswwwroot . '/mod/assign/submission/estream/upload.php';
+        $url = new moodle_url('/mod/assign/submission/estream/upload.php', array(
+            'id' => $this->assignment->get_course_module()->id,
+            'sesskey' => sesskey()
+        ));
         $itemtitle = "Submission by " . fullname($USER);
        if (strlen($itemtitle) > 120) {
             $itemtitle = substr($itemtitle, 0, 120);
         }
         $itemdesc = "Assignment : " . $this->assignment->get_instance()->name . "\r\n";
         $itemdesc .= "Course : " . $COURSE->fullname . "\r\n";
-        $url .= '?itemtitle=' . urlencode($itemtitle);
-        $url .= '&itemdesc=' . urlencode($itemdesc);
-        $url .= '&itemaid=' . urlencode($this->assignment->get_instance()->id);
-        $url .= '&itemuid=' . urlencode($USER->id);
-        $url .= '&itemcid=' . urlencode($COURSE->id);
+        $url->param('itemtitle', $itemtitle);
+        $url->param('itemdesc', $itemdesc);
+        $url->param('itemaid', $this->assignment->get_instance()->id);
+        $url->param('itemuid', $USER->id);
+        $url->param('itemcid', $COURSE->id);
         if ($submission) {
             $thissubmission = $this->funcgetsubmission($submission->id);
             if ($thissubmission) {
@@ -382,7 +411,7 @@ public function remove(stdClass $submission) {
                 $iframehtml = $this->funcembedplayer($cdid, $embedcode);
                 $mform->addElement('static', 'currentsubmission',
                 get_string('currentsubmission', 'assignsubmission_estream') , $iframehtml);
-                $url .= '&itemcdid=' . $cdid;
+                $url->param('itemcdid', $cdid);
             }
         }
         $html = '<script type="text/javascript">';

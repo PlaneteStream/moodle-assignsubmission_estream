@@ -24,9 +24,78 @@
 require_once('../../../../config.php');
 require_once($CFG->dirroot . '/mod/assign/locallib.php');
 require_once($CFG->dirroot . '/mod/assign/submission/estream/locallib.php');
+/**
+ * Render a standalone message page.
+ *
+ * @param string $message
+ */
+function assignsubmission_estream_render_message($message) {
+?>
+    <html>
+    <head>
+        <style type="text/css">
+            * {
+                font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif;
+            }
+        </style>
+    </head>
+    <body>
+        <h3><?php echo $message; ?></h3>
+    </body>
+    </html>
+<?php
+}
+
 global $PAGE, $USER;
-require_login();
-$PAGE->set_context(context_user::instance($USER->id));
+
+$itemtitle = optional_param('itemtitle', '', PARAM_TEXT);
+$itemdesc = optional_param('itemdesc', '', PARAM_TEXT);
+$itemcid = optional_param('itemcid', 0, PARAM_INT);
+$itemcdid = optional_param('itemcdid', '', PARAM_TEXT);
+$itemaid = optional_param('itemaid', 0, PARAM_INT);
+$itemuid = optional_param('itemuid', $USER->id, PARAM_INT);
+$cdid = optional_param('cdid', '', PARAM_TEXT);
+$embedcode = optional_param('ec', '', PARAM_TEXT);
+$error = optional_param('error', '', PARAM_TEXT);
+$configerror = optional_param('configerror', '', PARAM_TEXT);
+
+// Without an item title this is the bare panel: only a logged-in user context
+// is needed. With one, the request acts on a specific assignment, so establish
+// the module context and check the caller may actually submit there.
+if (empty($itemtitle)) {
+    require_login();
+    $PAGE->set_context(context_user::instance($USER->id));
+    $PAGE->set_url(new moodle_url('/mod/assign/submission/estream/upload.php'));
+} else {
+    $id = required_param('id', PARAM_INT);
+    $cm = get_coursemodule_from_id('assign', $id, 0, false, MUST_EXIST);
+    $course = get_course($cm->course);
+    $context = context_module::instance($cm->id);
+    require_login($course, true, $cm);
+    require_sesskey();
+    $PAGE->set_context($context);
+    $PAGE->set_url(new moodle_url('/mod/assign/submission/estream/upload.php', array('id' => $cm->id)));
+    $assignment = new assign($context, $cm, $course);
+
+    if (!empty($itemaid) && (int)$itemaid !== (int)$assignment->get_instance()->id) {
+        assignsubmission_estream_render_message(get_string('invalidcoursemodule', 'error'));
+        die();
+    }
+
+    if (!empty($itemcid) && (int)$itemcid !== (int)$course->id) {
+        assignsubmission_estream_render_message(get_string('invalidcourseid', 'error'));
+        die();
+    }
+
+    if ((int)$itemuid !== (int)$USER->id && !$assignment->can_edit_submission($itemuid)) {
+        throw new required_capability_exception($context, 'mod/assign:editothersubmission', 'nopermissions', '');
+    }
+
+    if ((int)$itemuid === (int)$USER->id && !$assignment->can_edit_submission($USER->id)) {
+        throw new required_capability_exception($context, 'mod/assign:submit', 'nopermissions', '');
+    }
+}
+
 profile_load_data($USER);
 $params = array();
     //$params['usercontextid'] = $usercontextid;
@@ -48,18 +117,6 @@ if (isset($USER->profile_field_planetestreamusername) && !empty($USER->profile_f
 	if ($authticket == '') {
        $params['disabled'] = true; //may not need
     }
-	
-$PAGE->set_url($CFG->wwwroot . '/mod/assign/submission/estream/upload.php');
-$itemtitle = optional_param('itemtitle', '', PARAM_TEXT);
-$itemdesc = optional_param('itemdesc', '', PARAM_TEXT);
-$itemcid = optional_param('itemcid', '', PARAM_TEXT);
-$itemcdid = optional_param('itemcdid', '', PARAM_TEXT);
-$itemaid = optional_param('itemaid', '', PARAM_TEXT);
-$itemuid = optional_param('itemuid', '', PARAM_TEXT);
-$cdid = optional_param('cdid', '', PARAM_TEXT);
-$embedcode = optional_param('ec', '', PARAM_TEXT);
-$error = optional_param('error', '', PARAM_TEXT);
-$configerror = optional_param('configerror', '', PARAM_TEXT);
 function atto_planetestream_getchecksum() {
     $decchecksum = (float)(date('d') + date('m')) + (date('m') * date('d')) + (date('Y') * date('d'));
     $decchecksum += $decchecksum * (date('d') * 2.27409) * .689274;
@@ -82,8 +139,22 @@ function atto_planetestream_getauthticket($url, $checksum, $delta, $userip, &$pa
         curl_setopt($curl, CURLOPT_FOLLOWLOCATION, true);
         curl_setopt($curl, CURLOPT_MAXREDIRS, 4);
         curl_setopt($curl, CURLOPT_FORBID_REUSE, true);
-        curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, false);
+        // An unset config key reads as false, which is indistinguishable from the
+        // administrator switching verification off, so treat "unset" as verified.
+        $verifyssl = get_config('assignsubmission_estream', 'verifyssl');
+        $verifyssl = ($verifyssl === false) ? true : (bool)$verifyssl;
+        $cacertfile = trim((string)get_config('assignsubmission_estream', 'cacertfile'));
+        curl_setopt($curl, CURLOPT_SSL_VERIFYPEER, $verifyssl);
+        curl_setopt($curl, CURLOPT_SSL_VERIFYHOST, $verifyssl ? 2 : 0);
+        if ($verifyssl && $cacertfile !== '') {
+            curl_setopt($curl, CURLOPT_CAINFO, $cacertfile);
+        }
         $response = curl_exec($curl);
+        if ($response === false) {
+            debugging('assignsubmission_estream: the eStream auth ticket request failed: ' .
+                curl_error($curl), DEBUG_NORMAL);
+            return $return;
+        }
         if (strpos($response, '{"ticket":') === 0) {
             $jobj = json_decode($response);
             $return = $jobj->ticket;
